@@ -15,7 +15,7 @@ from .function_calling import FunctionCaller, FunctionCallingError
 from .models import FunctionCallResult, FunctionDefinition, PromptEntry
 
 if TYPE_CHECKING:
-    from llm_sdk import Small_LLM_Model
+    from llm_sdk.llm_sdk import Small_LLM_Model
 
 DEFAULT_MODEL_NAME = "Qwen/Qwen3-0.6B"
 DEFAULT_FUNCTIONS_FILE = Path("data/input/functions_definition.json")
@@ -106,7 +106,7 @@ def write_results(path: Path, results: List[FunctionCallResult]) -> None:
 def load_model(model_name: str) -> "Small_LLM_Model":
     """Load the LLM SDK model, converting any failure into a clear error message."""
     try:
-        from llm_sdk import Small_LLM_Model
+        from llm_sdk.llm_sdk import Small_LLM_Model
     except ImportError as exc:
         raise SystemExit(
             "Error: the llm_sdk package could not be imported. "

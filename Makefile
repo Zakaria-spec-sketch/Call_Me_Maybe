@@ -1,24 +1,22 @@
-➜  project cat Makefile 
-.PHONY: install run debug clean lint lint-strict
-
 install:
 	uv sync
 
-run:
+run: install
+	pip install uv
 	uv run python -m src
 
-debug:
+debug: install
 	uv run python -m pdb -m src
 
 clean:
 	rm -rf __pycache__ .mypy_cache .pytest_cache src/__pycache__ llm_sdk/__pycache__
 	find . -type d -name "__pycache__" -exec rm -rf {} +
 
-lint:
+lint: install
 	uv run flake8 .
 	uv run mypy . --warn-return-any --warn-unused-ignores --ignore-missing-imports \
 		--disallow-untyped-defs --check-untyped-defs
 
-lint-strict:
+lint-strict: install
 	uv run flake8 .
 	uv run mypy . --strict

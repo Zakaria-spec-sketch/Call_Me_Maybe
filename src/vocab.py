@@ -64,9 +64,6 @@ class TokenVocabulary:
         """Return the decoded text piece for a given token id (empty if unknown)."""
         return self._id_to_text.get(token_id, "")
 
-    def all_token_ids(self) -> List[int]:
-        return list(self._id_to_text.keys())
-
     def items(self) -> ItemsView[int, str]:
         """Iterate over (token_id, decoded_text) pairs."""
         return self._id_to_text.items()
