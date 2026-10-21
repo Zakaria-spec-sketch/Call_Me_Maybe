@@ -2,7 +2,6 @@ install:
 	uv sync
 
 run: install
-	pip install uv
 	uv run python -m src
 
 debug: install

@@ -20,12 +20,9 @@ class Grammar(ABC):
     stop_on_complete: bool = True
     max_new_tokens: int = 16
 
-    # When True, the decoder can skip re-validating is_valid_prefix() for every
-    # candidate at every step: charset() alone already guarantees validity
-    # (there is no *positional*/state constraint beyond "these characters are
-    # allowed"). Grammars whose validity depends on where in the accumulated
-    # text a character falls (numbers, enums) must leave this False.
+
     charset_is_sufficient: bool = False
+    opens_with_quote: bool = False
 
     @abstractmethod
     def is_valid_prefix(self, text: str) -> bool:
@@ -110,6 +107,7 @@ class StringGrammar(Grammar):
 
     stop_on_complete = False
     charset_is_sufficient = True
+    opens_with_quote = True
 
     _CHARSET = {chr(c) for c in range(32, 127) if chr(c) not in ('"', "\\")}
 
@@ -150,19 +148,6 @@ class BooleanGrammar(EnumGrammar):
 
     def __init__(self) -> None:
         super().__init__(["true", "false"])
-
-
-# --------------------------------------------------------------------------
-# Vocabulary precomputation, cached across calls.
-#
-# Building "which token ids fit this charset" and "which token ids would
-# break this grammar out of its unfinished state" both require a full pass
-# over the ~150k-entry vocabulary. Neither depends on the text generated so
-# far - only on (vocab, charset) - so both are computed at most ONCE per
-# distinct charset for the whole program run (e.g. every "string" parameter
-# across every prompt reuses the same arrays) instead of once per generated
-# token, which is what made the batch run slow.
-# --------------------------------------------------------------------------
 
 _PoolCacheKey = Tuple[int, Optional[frozenset]]
 _PoolEntry = Tuple[np.ndarray, List[str], np.ndarray, List[str]]
@@ -227,6 +212,20 @@ def _get_finished_mask(
     return mask
 
 
+def _valid_head(piece: str, allowed_chars: Optional[Set[str]]) -> str:
+    """Longest leading part of *piece* made only of allowed characters.
+
+    Used when the best next token is a "stop" token that bundles real
+    content with the closing quote (e.g. '+"'): the content before the
+    quote must be kept, only the quote itself ends the value.
+    """
+    head = []
+    for ch in piece:
+        if ch == "\n" or (allowed_chars is not None and ch not in allowed_chars):
+            break
+        head.append(ch)
+    return "".join(head)
+
 def generate_constrained(
     model: "Small_LLM_Model",
     vocab: TokenVocabulary,
@@ -241,15 +240,6 @@ def generate_constrained(
     Generation stops once the grammar reaches a complete state (for grammars
     that require it), once no candidate token remains valid, or once the
     per-grammar token budget is exhausted.
-
-    Performance note: the underlying SDK has no KV-cache, so every generated
-    token already costs one full forward pass - that cost is fixed and out of
-    this function's control. Everything *around* that forward pass is kept to
-    O(1)-ish per step: the charset-filtered candidate pool and the "does this
-    token ever break the grammar" mask are computed once per distinct charset
-    (cached across every call in the run, see `_get_pools` / `_get_finished_mask`)
-    rather than rebuilt from a ~150k-token Python loop at every step, and
-    selection uses vectorized numpy ops instead of a Python-level scan.
     """
     accepted_text = ""
     working_ids = list(prompt_ids)
@@ -272,6 +262,11 @@ def generate_constrained(
             best_stop_logit = float(stop_logits.max()) if stop_logits.size else NEG_INF
             best_continue_logit = float(continue_logits.max()) if continue_logits.size else NEG_INF
             if best_stop_logit > best_continue_logit:
+                stop_ids = np.flatnonzero(finished_mask)
+                best_stop_id = int(stop_ids[int(np.argmax(logits[stop_ids]))])
+                head = _valid_head(vocab.decode_token(best_stop_id), allowed_chars)
+                if head and grammar.is_valid_prefix(accepted_text + head):
+                    accepted_text += head
                 break
 
         use_leading_space = not accepted_text and space_pool_ids_arr.size
@@ -355,3 +350,4 @@ class IntegerGrammar(Grammar):
 
     def is_complete(self, text: str) -> bool:
         return self._run(text) in self._ACCEPTING_STATES
+
